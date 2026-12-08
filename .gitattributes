@@ -1,0 +1,2 @@
+*.sql text eol=lf linguist-language=TSQL
+*.md text eol=lf
