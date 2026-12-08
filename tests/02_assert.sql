@@ -15,6 +15,7 @@ IF DB_ID(N'fdo_main') IS NULL
     THROW 50901, N'fdo_main does not exist. Run tests/01_setup.sql first.', 1;
 
 CREATE TABLE #actual (
+    result_kind nvarchar(40) NULL,
     database_name nvarchar(256) NULL,
     schema_name nvarchar(256) NULL,
     object_name nvarchar(256) NULL,
@@ -110,7 +111,7 @@ BEGIN
         IF @omit_methods = 1
         BEGIN
             INSERT INTO #actual (
-                database_name, schema_name, object_name, object_type, type_code,
+                result_kind, database_name, schema_name, object_name, object_type, type_code,
                 parent_schema, parent_name, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
@@ -123,7 +124,7 @@ BEGIN
         ELSE IF @pass_method IS NOT NULL AND @pass_metod IS NOT NULL
         BEGIN
             INSERT INTO #actual (
-                database_name, schema_name, object_name, object_type, type_code,
+                result_kind, database_name, schema_name, object_name, object_type, type_code,
                 parent_schema, parent_name, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
@@ -138,7 +139,7 @@ BEGIN
         ELSE IF @pass_method IS NOT NULL
         BEGIN
             INSERT INTO #actual (
-                database_name, schema_name, object_name, object_type, type_code,
+                result_kind, database_name, schema_name, object_name, object_type, type_code,
                 parent_schema, parent_name, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
@@ -152,7 +153,7 @@ BEGIN
         ELSE
         BEGIN
             INSERT INTO #actual (
-                database_name, schema_name, object_name, object_type, type_code,
+                result_kind, database_name, schema_name, object_name, object_type, type_code,
                 parent_schema, parent_name, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
@@ -176,9 +177,16 @@ BEGIN
             WHEN m.absent = 1 AND counts.matched_rows <> 0 THEN LEFT(N'Expected no row, found ' + CONVERT(nvarchar(20), counts.matched_rows) + N'.', 2000)
             WHEN m.absent = 0 AND m.expect_count IS NOT NULL AND counts.matched_rows <> m.expect_count THEN LEFT(N'Expected ' + CONVERT(nvarchar(20), m.expect_count) + N' row(s), found ' + CONVERT(nvarchar(20), counts.matched_rows) + N'.', 2000)
             WHEN m.absent = 0 AND m.expect_count IS NULL AND counts.matched_rows < 1 THEN N'Expected a matching row and found none.'
+            WHEN m.only_result_kind IS NOT NULL AND kinds.other_kinds > 0 THEN N'Expected only result_kind ' + m.only_result_kind + N'.'
             ELSE N'Assertion did not match.'
         END
     FROM fdo_main.dbo.fdo_manifest AS m
+    CROSS APPLY (
+        SELECT COUNT(*) AS other_kinds
+        FROM #actual AS other_row
+        WHERE m.only_result_kind IS NOT NULL
+          AND (other_row.result_kind <> m.only_result_kind OR other_row.result_kind IS NULL)
+    ) AS kinds
     CROSS APPLY (
         SELECT COUNT(*) AS matched_rows
         FROM #actual AS a
@@ -192,6 +200,7 @@ BEGIN
           AND (m.expect_schema IS NULL OR a.schema_name = m.expect_schema)
           AND (m.expect_object IS NULL OR a.object_name = m.expect_object)
           AND (m.expect_type IS NULL OR a.type_code = m.expect_type)
+          AND (m.expect_kind IS NULL OR a.result_kind = m.expect_kind)
           AND (m.expect_object_type IS NULL OR a.object_type = m.expect_object_type)
           AND (m.expect_parent IS NULL OR a.parent_name = m.expect_parent)
           AND (m.expect_match IS NULL OR a.match_on = m.expect_match)
@@ -202,6 +211,7 @@ BEGIN
             OR (m.absent = 1 AND counts.matched_rows <> 0)
             OR (m.absent = 0 AND m.expect_count IS NOT NULL AND counts.matched_rows <> m.expect_count)
             OR (m.absent = 0 AND m.expect_count IS NULL AND counts.matched_rows < 1)
+            OR (m.only_result_kind IS NOT NULL AND kinds.other_kinds > 0)
           )
       AND (m.search_value = (SELECT g.search_value FROM #grp AS g WHERE g.group_id = @group_id) OR (m.search_value IS NULL AND (SELECT g.search_value FROM #grp AS g WHERE g.group_id = @group_id) IS NULL))
       AND m.empty_search = @empty_search
@@ -243,6 +253,43 @@ IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_value')
     INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_value', N'Missing help row.');
 IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'USER_TABLE')
     INSERT INTO #failures (test_name, detail) VALUES (N'help lists USER_TABLE', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'result_kind')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists result_kind', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'COLUMN' AND section = N'Result kind')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists COLUMN kind', N'Missing help row.');
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject;
+    INSERT INTO #failures (test_name, detail) VALUES (N'bare call does not list everything', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%@search_value%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'bare call does not list everything', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject
+        @search_method = N'object',
+        @search_column_data_type = N'smallmoney',
+        @search_database = N'fdo_main';
+    INSERT INTO #failures (test_name, detail) VALUES (N'object method rejects column type', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%column%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'object method rejects column type', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject
+        @search_method = N'column',
+        @search_object_data_type = N'U',
+        @search_database = N'fdo_main';
+    INSERT INTO #failures (test_name, detail) VALUES (N'column method rejects object type', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%object%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'column method rejects object type', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
 
 BEGIN TRY
     EXEC dbo.sp_FindDbObject @search_metod = NULL, @search_database = N'fdo_main';

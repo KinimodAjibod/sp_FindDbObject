@@ -46,6 +46,10 @@ Columns are checked by name and by type, including `nvarchar(50)`, `nvarchar(max
 - an unknown method, an unknown object type, a malformed column type, `tempdb`, and a missing database
 - search text and a database list that would be dangerous if they were concatenated into SQL
 - `@search_metod` still works, and `@search_method` wins when both are passed
+- `@search_column_data_type = 'smallmoney'` with no method returns only `smallmoney` columns (`result_kind` `COLUMN`)
+- an object-type filter with no method returns only that kind of object
+- a call with no search value and no type filter raises an error
+- every returned type asserts `result_kind` (`TABLE`, `VIEW`, `PROCEDURE`, `COLUMN`, `JOB`, `USER`, `CONSTRAINT`, and the other stable keys)
 - `@help = 1` returns the parameter list even when the method argument is NULL
 - the caller's database, `NOCOUNT`, `XACT_ABORT`, and isolation level are restored
 

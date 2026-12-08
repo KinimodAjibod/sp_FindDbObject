@@ -12,7 +12,16 @@ EXEC dbo.sp_FindDbObject
 EXEC dbo.sp_FindDbObject @help = 1;
 ```
 
-`@search_value` is a literal substring. `%`, `_`, `[`, and `\` match those characters; do not add your own wildcards. NULL or `N''` does not filter by name.
+`@search_value` is a literal substring. `%`, `_`, `[`, and `\` match those characters; do not add your own wildcards.
+
+Leave `@search_method` unset and `@search_metod` at its default when you want the procedure to choose the scope:
+
+- `@search_column_data_type = N'smallmoney'` returns columns of that type and nothing else.
+- `@search_object_data_type = N'U'` returns tables and nothing else.
+- `@search_value` alone searches objects, jobs, and columns.
+- No search value and no type filter raises an error instead of listing every object. Pass `@search_method` to list one category, or `@help = 1`.
+
+`@search_method` is exact. A column-type filter then requires the `column` method, and an object-type filter requires a method that returns that type.
 
 ## Parameters
 
@@ -33,11 +42,11 @@ Methods: `all`, `object`, `column`, `job`, `user`, `permission`, `schema`, `inde
 
 ## Result
 
-One result set:
+One result set. The first column, `result_kind`, is a short stable key for the row:
 
-`database_name`, `schema_name`, `object_name`, `object_type`, `type_code`, `parent_schema`, `parent_name`, `detail`, `match_on`, `definition`
+`TABLE`, `VIEW`, `PROCEDURE`, `FUNCTION`, `TRIGGER`, `SYNONYM`, `SEQUENCE`, `TYPE`, `SCHEMA`, `INDEX`, `CONSTRAINT`, `STATISTIC`, `XML_SCHEMA`, `ASSEMBLY`, `PARTITION`, `FULLTEXT`, `BROKER`, `PLAN_GUIDE`, `RULE`, `COLUMN`, `JOB`, `USER`, `ROLE`, `PERMISSION`.
 
-`match_on` is `name`, `definition`, `data_type`, `catalog`, `command`, `step_name`, `securable`, or `permission`. Server principals and server DDL triggers have a NULL `database_name`. Jobs use `msdb`. Reading module text requires `VIEW DEFINITION`.
+The remaining columns are `database_name`, `schema_name`, `object_name`, `object_type`, `type_code`, `parent_schema`, `parent_name`, `detail`, `match_on`, `definition`. `type_code` is more specific than `result_kind` (`USER_TABLE`, `CHECK_CONSTRAINT`, `SQL_USER`). `match_on` is `name`, `definition`, `data_type`, `catalog`, `command`, `step_name`, `securable`, or `permission`. Server principals and server DDL triggers have a NULL `database_name`. Jobs use `msdb`. Reading module text requires `VIEW DEFINITION`.
 
 ## Changes from 1.x
 
