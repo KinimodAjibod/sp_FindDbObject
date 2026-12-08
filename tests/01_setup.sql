@@ -111,6 +111,7 @@ CREATE TABLE dbo.fdo_manifest (
     only_result_kind nvarchar(40) NULL,
     expect_object_type nvarchar(128) NULL,
     expect_parent nvarchar(256) NULL,
+    expect_parent_kind nvarchar(40) NULL,
     expect_match nvarchar(40) NULL,
     expect_detail_like nvarchar(400) NULL,
     expect_count int NULL,
@@ -138,6 +139,7 @@ CREATE PROCEDURE dbo.fdo_expect
     @only_result_kind nvarchar(40) = NULL,
     @expect_object_type nvarchar(128) = NULL,
     @expect_parent nvarchar(256) = NULL,
+    @expect_parent_kind nvarchar(40) = NULL,
     @expect_match nvarchar(40) = NULL,
     @expect_detail_like nvarchar(400) = NULL,
     @expect_count int = NULL,
@@ -150,14 +152,14 @@ BEGIN
         test_name, search_value, empty_search, pass_method, pass_metod, omit_methods,
         object_type_filter, column_type_filter, search_database, include_system,
         expect_database, expect_database_null, expect_schema, expect_object, expect_type,
-        expect_kind, only_result_kind, expect_object_type, expect_parent, expect_match,
+        expect_kind, only_result_kind, expect_object_type, expect_parent, expect_parent_kind, expect_match,
         expect_detail_like, expect_count, absent
     )
     VALUES (
         @test_name, @search_value, @empty_search, @pass_method, @pass_metod, @omit_methods,
         @object_type_filter, @column_type_filter, @search_database, @include_system,
         @expect_database, @expect_database_null, @expect_schema, @expect_object, @expect_type,
-        @expect_kind, @only_result_kind, @expect_object_type, @expect_parent, @expect_match,
+        @expect_kind, @only_result_kind, @expect_object_type, @expect_parent, @expect_parent_kind, @expect_match,
         @expect_detail_like, @expect_count, @absent
     );
 END;
@@ -303,6 +305,16 @@ BEGIN
     SET NOCOUNT ON;
     /* fdo_module_token_body */
     SELECT 1;
+END;
+GO
+
+CREATE PROCEDURE dbo.fdo_proc_params
+    @fdo_in_id int,
+    @fdo_out_price smallmoney OUTPUT,
+    @fdo_tvp dbo.fdo_table_type READONLY
+AS
+BEGIN
+    SET NOCOUNT ON;
 END;
 GO
 
@@ -654,7 +666,7 @@ EXEC dbo.fdo_expect @test_name = N'alias type', @search_value = N'fdo_alias_int'
 EXEC dbo.fdo_expect @test_name = N'table type', @search_value = N'fdo_table_type', @pass_method = N'type', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'fdo_table_type', @expect_kind = N'TYPE', @expect_type = N'TABLE_TYPE', @expect_object_type = N'Table type', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'schema', @search_value = N'fdo_schema_main', @pass_method = N'schema', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'fdo_schema_main', @expect_object = N'fdo_schema_main', @expect_kind = N'SCHEMA', @expect_type = N'SCHEMA', @expect_object_type = N'Schema', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'schema-scoped table', @search_value = N'fdo_schema_table', @pass_method = N'object', @object_type_filter = N'U', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'fdo_schema_main', @expect_object = N'fdo_schema_table', @expect_kind = N'TABLE', @expect_type = N'USER_TABLE', @expect_count = 1;
-EXEC dbo.fdo_expect @test_name = N'index', @search_value = N'fdo_idx_main', @pass_method = N'index', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'fdo_idx_main', @expect_kind = N'INDEX', @expect_type = N'INDEX', @expect_object_type = N'Nonclustered index', @expect_parent = N'fdo_table_main', @expect_detail_like = N'%fdo_name%', @expect_count = 1;
+EXEC dbo.fdo_expect @test_name = N'index', @search_value = N'fdo_idx_main', @pass_method = N'index', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'fdo_idx_main', @expect_kind = N'INDEX', @expect_type = N'INDEX', @expect_object_type = N'Nonclustered index', @expect_parent = N'fdo_table_main', @expect_parent_kind = N'TABLE', @expect_detail_like = N'%fdo_name%', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'index filter text', @search_value = N'fdo_idx_main', @pass_method = N'index', @search_database = N'fdo_main', @expect_object = N'fdo_idx_main', @expect_detail_like = N'%NOT NULL%', @expect_database = N'fdo_main';
 EXEC dbo.fdo_expect @test_name = N'index method skips the table', @search_value = N'fdo_idx_main', @pass_method = N'index', @search_database = N'fdo_main', @expect_object = N'fdo_table_main', @absent = 1;
 EXEC dbo.fdo_expect @test_name = N'primary key', @search_value = N'fdo_pk_main', @pass_method = N'constraint', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_pk_main', @expect_kind = N'CONSTRAINT', @expect_type = N'PRIMARY_KEY_CONSTRAINT', @expect_object_type = N'Primary key', @expect_parent = N'fdo_table_main', @expect_detail_like = N'%CLUSTERED%', @expect_count = 1;
@@ -674,7 +686,7 @@ EXEC dbo.fdo_expect @test_name = N'service', @search_value = N'fdo_service_main'
 EXEC dbo.fdo_expect @test_name = N'route', @search_value = N'fdo_route_main', @pass_method = N'broker', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_route_main', @expect_kind = N'BROKER', @expect_type = N'ROUTE', @expect_object_type = N'Service Broker route', @expect_detail_like = N'%LOCAL%', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'node table', @search_value = N'fdo_node', @pass_method = N'object', @object_type_filter = N'table', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_node', @expect_kind = N'TABLE', @expect_type = N'USER_TABLE', @expect_detail_like = N'NODE', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'edge table', @search_value = N'fdo_edge', @pass_method = N'object', @object_type_filter = N'U', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_edge', @expect_kind = N'TABLE', @expect_type = N'USER_TABLE', @expect_detail_like = N'EDGE', @expect_count = 1;
-EXEC dbo.fdo_expect @test_name = N'column int', @search_value = N'fdo_id', @pass_method = N'column', @column_type_filter = N'int', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'fdo_id', @expect_kind = N'COLUMN', @expect_type = N'COLUMN', @expect_object_type = N'Column', @expect_parent = N'fdo_table_main', @expect_detail_like = N'int', @expect_match = N'name';
+EXEC dbo.fdo_expect @test_name = N'column int', @search_value = N'fdo_id', @pass_method = N'column', @column_type_filter = N'int', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'fdo_id', @expect_kind = N'COLUMN', @expect_type = N'TABLE_COLUMN', @expect_object_type = N'Table column', @expect_parent = N'fdo_table_main', @expect_parent_kind = N'TABLE', @expect_detail_like = N'int', @expect_match = N'name';
 EXEC dbo.fdo_expect @test_name = N'column integer alias', @search_value = N'fdo_id', @pass_method = N'column', @column_type_filter = N'integer', @search_database = N'fdo_main', @expect_object = N'fdo_id', @expect_parent = N'fdo_table_main', @expect_database = N'fdo_main';
 EXEC dbo.fdo_expect @test_name = N'nvarchar(50)', @search_value = N'fdo_name', @pass_method = N'column', @column_type_filter = N'nvarchar(50)', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_name', @expect_parent = N'fdo_table_main', @expect_detail_like = N'nvarchar(50)', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'nvarchar(max) misses nvarchar(50)', @search_value = N'fdo_name', @pass_method = N'column', @column_type_filter = N'nvarchar(max)', @search_database = N'fdo_main', @expect_object = N'fdo_name', @absent = 1;
@@ -690,16 +702,16 @@ EXEC dbo.fdo_expect @test_name = N'unknown column type finds nothing', @search_v
 EXEC dbo.fdo_expect @test_name = N'computed column definition', @search_value = N'135791357', @pass_method = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_computed', @expect_parent = N'fdo_table_main', @expect_match = N'definition', @expect_detail_like = N'%computed%';
 EXEC dbo.fdo_expect @test_name = N'percent column name', @search_value = N'col%name', @pass_method = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_col%name', @expect_parent = N'fdo_table_main', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'percent column does not match fdo_id', @search_value = N'col%name', @pass_method = N'column', @search_database = N'fdo_main', @expect_object = N'fdo_id', @absent = 1;
-EXEC dbo.fdo_expect @test_name = N'table type column', @search_value = N'fdo_tt_col', @pass_method = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_tt_col', @expect_parent = N'fdo_table_type', @expect_kind = N'COLUMN', @expect_type = N'COLUMN';
-EXEC dbo.fdo_expect @test_name = N'tvf column', @search_value = N'fdo_tvf_col', @pass_method = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_tvf_col', @expect_parent = N'fdo_fn_tvf';
+EXEC dbo.fdo_expect @test_name = N'table type column', @search_value = N'fdo_tt_col', @pass_method = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_tt_col', @expect_parent = N'fdo_table_type', @expect_parent_kind = N'TYPE', @expect_kind = N'COLUMN', @expect_type = N'TABLE_TYPE_COLUMN', @expect_object_type = N'Table type column';
+EXEC dbo.fdo_expect @test_name = N'tvf column', @search_value = N'fdo_tvf_col', @pass_method = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_tvf_col', @expect_parent = N'fdo_fn_tvf', @expect_parent_kind = N'FUNCTION', @expect_kind = N'COLUMN', @expect_type = N'FUNCTION_COLUMN', @expect_object_type = N'Function column';
 EXEC dbo.fdo_expect @test_name = N'object type filter does not hide columns', @search_value = N'fdo_shared_token', @pass_method = N'object;column', @object_type_filter = N'U', @search_database = N'fdo_main', @expect_object = N'fdo_shared_token', @expect_kind = N'TABLE', @expect_type = N'USER_TABLE', @expect_database = N'fdo_main';
-EXEC dbo.fdo_expect @test_name = N'object type filter still returns the column', @search_value = N'fdo_shared_token', @pass_method = N'object;column', @object_type_filter = N'U', @search_database = N'fdo_main', @expect_object = N'fdo_shared_token', @expect_kind = N'COLUMN', @expect_type = N'COLUMN', @expect_parent = N'fdo_holder', @expect_database = N'fdo_main';
+EXEC dbo.fdo_expect @test_name = N'object type filter still returns the column', @search_value = N'fdo_shared_token', @pass_method = N'object;column', @object_type_filter = N'U', @search_database = N'fdo_main', @expect_object = N'fdo_shared_token', @expect_kind = N'COLUMN', @expect_type = N'TABLE_COLUMN', @expect_parent = N'fdo_holder', @expect_parent_kind = N'TABLE', @expect_database = N'fdo_main';
 EXEC dbo.fdo_expect @test_name = N'object method alone skips columns', @search_value = N'fdo_only_column_zzz', @pass_method = N'object', @search_database = N'fdo_main', @expect_count = 0;
-EXEC dbo.fdo_expect @test_name = N'legacy metod spelling finds column', @search_value = N'fdo_only_column_zzz', @pass_metod = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_only_column_zzz', @expect_kind = N'COLUMN', @expect_type = N'COLUMN', @expect_count = 1;
+EXEC dbo.fdo_expect @test_name = N'legacy metod spelling finds column', @search_value = N'fdo_only_column_zzz', @pass_metod = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_only_column_zzz', @expect_kind = N'COLUMN', @expect_type = N'TABLE_COLUMN', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'method overrides metod', @search_value = N'fdo_only_column_zzz', @pass_method = N'object', @pass_metod = N'column', @search_database = N'fdo_main', @expect_count = 0;
-EXEC dbo.fdo_expect @test_name = N'mixed case comma method', @search_value = N'fdo_only_column_zzz', @pass_method = N'Column, Object', @search_database = N'fdo_main', @expect_object = N'fdo_only_column_zzz', @expect_kind = N'COLUMN', @expect_type = N'COLUMN', @expect_database = N'fdo_main';
+EXEC dbo.fdo_expect @test_name = N'mixed case comma method', @search_value = N'fdo_only_column_zzz', @pass_method = N'Column, Object', @search_database = N'fdo_main', @expect_object = N'fdo_only_column_zzz', @expect_kind = N'COLUMN', @expect_type = N'TABLE_COLUMN', @expect_database = N'fdo_main';
 EXEC dbo.fdo_expect @test_name = N'default method finds table', @search_value = N'fdo_table_main', @omit_methods = 1, @search_database = N'fdo_main', @expect_object = N'fdo_table_main', @expect_kind = N'TABLE', @expect_type = N'USER_TABLE', @expect_database = N'fdo_main';
-EXEC dbo.fdo_expect @test_name = N'default method finds column', @search_value = N'fdo_only_column_zzz', @omit_methods = 1, @search_database = N'fdo_main', @expect_object = N'fdo_only_column_zzz', @expect_kind = N'COLUMN', @expect_type = N'COLUMN', @expect_database = N'fdo_main';
+EXEC dbo.fdo_expect @test_name = N'default method finds column', @search_value = N'fdo_only_column_zzz', @omit_methods = 1, @search_database = N'fdo_main', @expect_object = N'fdo_only_column_zzz', @expect_kind = N'COLUMN', @expect_type = N'TABLE_COLUMN', @expect_database = N'fdo_main';
 EXEC dbo.fdo_expect @test_name = N'default method finds job', @search_value = N'fdo_job_main', @omit_methods = 1, @search_database = N'fdo_main', @expect_database = N'msdb', @expect_object = N'fdo_job_main', @expect_kind = N'JOB', @expect_type = N'JOB', @expect_object_type = N'SQL Agent job', @expect_match = N'name';
 EXEC dbo.fdo_expect @test_name = N'job by command', @search_value = N'fdo_job_command_token', @pass_method = N'job', @search_database = N'fdo_main', @expect_database = N'msdb', @expect_object = N'fdo_job_main', @expect_kind = N'JOB', @expect_type = N'JOB', @expect_parent = N'fdo_step_main', @expect_match = N'command', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'job by step', @search_value = N'fdo_step_main', @pass_method = N'job', @expect_database = N'msdb', @expect_object = N'fdo_job_main', @expect_parent = N'fdo_step_main', @expect_match = N'step_name', @expect_count = 1;
@@ -753,18 +765,25 @@ EXEC dbo.fdo_expect @test_name = N'unfiltered users hide dbo', @pass_method = N'
 EXEC dbo.fdo_expect @test_name = N'include_system lists dbo', @pass_method = N'user', @search_database = N'fdo_main', @include_system = 1, @expect_object = N'dbo', @expect_type = N'SQL_USER', @expect_kind = N'USER', @expect_database = N'fdo_main';
 
 /* Column type alone must not list tables, jobs, or other columns. */
-EXEC dbo.fdo_expect @test_name = N'smallmoney alone returns the column', @omit_methods = 1, @column_type_filter = N'smallmoney', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'fdo_price', @expect_type = N'COLUMN', @expect_kind = N'COLUMN', @expect_parent = N'fdo_table_main', @expect_detail_like = N'smallmoney', @expect_match = N'data_type', @only_result_kind = N'COLUMN';
+EXEC dbo.fdo_expect @test_name = N'smallmoney alone returns the column', @omit_methods = 1, @column_type_filter = N'smallmoney', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'fdo_price', @expect_kind = N'COLUMN', @expect_type = N'TABLE_COLUMN', @expect_object_type = N'Table column', @expect_parent = N'fdo_table_main', @expect_parent_kind = N'TABLE', @expect_detail_like = N'smallmoney', @expect_match = N'data_type';
 EXEC dbo.fdo_expect @test_name = N'smallmoney alone hides the table', @omit_methods = 1, @column_type_filter = N'smallmoney', @expect_object = N'fdo_table_main', @absent = 1;
 EXEC dbo.fdo_expect @test_name = N'smallmoney alone hides the job', @omit_methods = 1, @column_type_filter = N'smallmoney', @expect_object = N'fdo_job_main', @absent = 1;
 EXEC dbo.fdo_expect @test_name = N'smallmoney alone hides int columns', @omit_methods = 1, @column_type_filter = N'smallmoney', @expect_object = N'fdo_id', @absent = 1;
-EXEC dbo.fdo_expect @test_name = N'smallmoney in one database', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_price', @expect_kind = N'COLUMN', @expect_detail_like = N'smallmoney', @only_result_kind = N'COLUMN', @expect_count = 1;
-EXEC dbo.fdo_expect @test_name = N'column type plus name', @search_value = N'fdo_price', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_price', @expect_type = N'COLUMN', @expect_kind = N'COLUMN', @expect_match = N'name', @only_result_kind = N'COLUMN', @expect_count = 1;
-EXEC dbo.fdo_expect @test_name = N'column type plus table name hides the table', @search_value = N'fdo_table_main', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_count = 0, @only_result_kind = N'COLUMN';
+EXEC dbo.fdo_expect @test_name = N'smallmoney in one database', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_price', @expect_kind = N'COLUMN', @expect_type = N'TABLE_COLUMN', @expect_parent_kind = N'TABLE', @expect_detail_like = N'smallmoney', @expect_count = 1;
+EXEC dbo.fdo_expect @test_name = N'column type plus name', @search_value = N'fdo_price', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_price', @expect_type = N'TABLE_COLUMN', @expect_kind = N'COLUMN', @expect_parent_kind = N'TABLE', @expect_match = N'name', @expect_count = 1;
+EXEC dbo.fdo_expect @test_name = N'column type plus table name hides the table', @search_value = N'fdo_table_main', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_count = 0;
 EXEC dbo.fdo_expect @test_name = N'object type alone lists tables', @omit_methods = 1, @object_type_filter = N'U', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_table_main', @expect_type = N'USER_TABLE', @expect_kind = N'TABLE', @only_result_kind = N'TABLE';
-EXEC dbo.fdo_expect @test_name = N'object type alone hides columns', @omit_methods = 1, @object_type_filter = N'U', @search_database = N'fdo_main', @expect_object = N'fdo_id', @expect_type = N'COLUMN', @absent = 1;
+EXEC dbo.fdo_expect @test_name = N'object type alone hides columns', @omit_methods = 1, @object_type_filter = N'U', @search_database = N'fdo_main', @expect_object = N'fdo_id', @expect_type = N'TABLE_COLUMN', @absent = 1;
 EXEC dbo.fdo_expect @test_name = N'object type alone hides jobs', @omit_methods = 1, @object_type_filter = N'U', @search_database = N'fdo_main', @expect_object = N'fdo_job_main', @absent = 1;
-EXEC dbo.fdo_expect @test_name = N'explicit column method plus smallmoney', @pass_method = N'column', @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_price', @expect_type = N'COLUMN', @expect_kind = N'COLUMN', @only_result_kind = N'COLUMN', @expect_count = 1;
+EXEC dbo.fdo_expect @test_name = N'explicit column method plus smallmoney', @pass_method = N'column', @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_price', @expect_type = N'TABLE_COLUMN', @expect_kind = N'COLUMN', @expect_parent_kind = N'TABLE', @expect_count = 1;
 EXEC dbo.fdo_expect @test_name = N'explicit column method plus name and type', @search_value = N'price', @pass_method = N'column', @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_price', @expect_kind = N'COLUMN', @expect_count = 1;
+EXEC dbo.fdo_expect @test_name = N'view column is labelled as a view column', @search_value = N'fdo_name', @pass_method = N'column', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'fdo_name', @expect_parent = N'fdo_view_main', @expect_parent_kind = N'VIEW', @expect_kind = N'COLUMN', @expect_type = N'VIEW_COLUMN', @expect_object_type = N'View column';
+EXEC dbo.fdo_expect @test_name = N'smallmoney output parameter', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_schema = N'dbo', @expect_object = N'@fdo_out_price', @expect_parent = N'fdo_proc_params', @expect_parent_kind = N'PROCEDURE', @expect_kind = N'PARAMETER', @expect_type = N'OUTPUT_PARAMETER', @expect_object_type = N'Output parameter', @expect_detail_like = N'%smallmoney%output%';
+EXEC dbo.fdo_expect @test_name = N'int input parameter', @omit_methods = 1, @column_type_filter = N'int', @search_value = N'@fdo_in_id', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'@fdo_in_id', @expect_parent = N'fdo_proc_params', @expect_parent_kind = N'PROCEDURE', @expect_kind = N'PARAMETER', @expect_type = N'INPUT_PARAMETER', @expect_object_type = N'Input parameter';
+EXEC dbo.fdo_expect @test_name = N'scalar function input parameter', @omit_methods = 1, @column_type_filter = N'int', @search_value = N'@n', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'@n', @expect_parent = N'fdo_fn_scalar', @expect_parent_kind = N'FUNCTION', @expect_kind = N'PARAMETER', @expect_type = N'INPUT_PARAMETER';
+EXEC dbo.fdo_expect @test_name = N'scalar function return value', @omit_methods = 1, @column_type_filter = N'int', @search_value = N'fdo_fn_scalar', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'(return)', @expect_parent = N'fdo_fn_scalar', @expect_parent_kind = N'FUNCTION', @expect_kind = N'PARAMETER', @expect_type = N'RETURN_VALUE', @expect_object_type = N'Return value', @expect_match = N'parent';
+EXEC dbo.fdo_expect @test_name = N'table type parameter', @omit_methods = 1, @column_type_filter = N'fdo_table_type', @search_database = N'fdo_main', @expect_database = N'fdo_main', @expect_object = N'@fdo_tvp', @expect_parent = N'fdo_proc_params', @expect_parent_kind = N'PROCEDURE', @expect_kind = N'PARAMETER', @expect_type = N'INPUT_PARAMETER', @expect_detail_like = N'%fdo_table_type%';
+EXEC dbo.fdo_expect @test_name = N'old column data type alias still finds parameters', @omit_methods = 1, @column_type_filter = N'smallmoney', @search_database = N'fdo_main', @expect_object = N'@fdo_out_price', @expect_kind = N'PARAMETER';
 GO
 
 /* Record supported types this image cannot create, so the run log stays honest. */

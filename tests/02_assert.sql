@@ -23,6 +23,7 @@ CREATE TABLE #actual (
     type_code nvarchar(128) NULL,
     parent_schema nvarchar(256) NULL,
     parent_name nvarchar(256) NULL,
+    parent_kind nvarchar(40) NULL,
     detail nvarchar(4000) NULL,
     match_on nvarchar(40) NULL,
     definition nvarchar(max) NULL
@@ -112,56 +113,56 @@ BEGIN
         BEGIN
             INSERT INTO #actual (
                 result_kind, database_name, schema_name, object_name, object_type, type_code,
-                parent_schema, parent_name, detail, match_on, definition
+                parent_schema, parent_name, parent_kind, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
-                @search_value = @search_value,
-                @search_object_data_type = @object_type_filter,
-                @search_column_data_type = @column_type_filter,
-                @search_database = @search_database,
+                @search_text = @search_value,
+                @search_object_type = @object_type_filter,
+                @search_data_type = @column_type_filter,
+                @database_list = @search_database,
                 @include_system = @include_system;
         END
         ELSE IF @pass_method IS NOT NULL AND @pass_metod IS NOT NULL
         BEGIN
             INSERT INTO #actual (
                 result_kind, database_name, schema_name, object_name, object_type, type_code,
-                parent_schema, parent_name, detail, match_on, definition
+                parent_schema, parent_name, parent_kind, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
-                @search_value = @search_value,
+                @search_text = @search_value,
                 @search_method = @pass_method,
                 @search_metod = @pass_metod,
-                @search_object_data_type = @object_type_filter,
-                @search_column_data_type = @column_type_filter,
-                @search_database = @search_database,
+                @search_object_type = @object_type_filter,
+                @search_data_type = @column_type_filter,
+                @database_list = @search_database,
                 @include_system = @include_system;
         END
         ELSE IF @pass_method IS NOT NULL
         BEGIN
             INSERT INTO #actual (
                 result_kind, database_name, schema_name, object_name, object_type, type_code,
-                parent_schema, parent_name, detail, match_on, definition
+                parent_schema, parent_name, parent_kind, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
-                @search_value = @search_value,
+                @search_text = @search_value,
                 @search_method = @pass_method,
-                @search_object_data_type = @object_type_filter,
-                @search_column_data_type = @column_type_filter,
-                @search_database = @search_database,
+                @search_object_type = @object_type_filter,
+                @search_data_type = @column_type_filter,
+                @database_list = @search_database,
                 @include_system = @include_system;
         END
         ELSE
         BEGIN
             INSERT INTO #actual (
                 result_kind, database_name, schema_name, object_name, object_type, type_code,
-                parent_schema, parent_name, detail, match_on, definition
+                parent_schema, parent_name, parent_kind, detail, match_on, definition
             )
             EXEC dbo.sp_FindDbObject
-                @search_value = @search_value,
+                @search_text = @search_value,
                 @search_metod = @pass_metod,
-                @search_object_data_type = @object_type_filter,
-                @search_column_data_type = @column_type_filter,
-                @search_database = @search_database,
+                @search_object_type = @object_type_filter,
+                @search_data_type = @column_type_filter,
+                @database_list = @search_database,
                 @include_system = @include_system;
         END
     END TRY
@@ -203,6 +204,7 @@ BEGIN
           AND (m.expect_kind IS NULL OR a.result_kind = m.expect_kind)
           AND (m.expect_object_type IS NULL OR a.object_type = m.expect_object_type)
           AND (m.expect_parent IS NULL OR a.parent_name = m.expect_parent)
+          AND (m.expect_parent_kind IS NULL OR a.parent_kind = m.expect_parent_kind)
           AND (m.expect_match IS NULL OR a.match_on = m.expect_match)
           AND (m.expect_detail_like IS NULL OR a.detail LIKE m.expect_detail_like)
     ) AS counts
@@ -247,10 +249,12 @@ IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_method')
     INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_method', N'Missing help row.');
 IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_metod')
     INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_metod', N'Missing help row.');
-IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_column_data_type')
-    INSERT INTO #failures (test_name, detail) VALUES (N'help lists column data type', N'Missing help row.');
-IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_value')
-    INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_value', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_data_type')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_data_type', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_text')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_text', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE description LIKE N'%@search_column_data_type%')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help documents the old data type alias', N'Missing deprecation note.');
 IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'USER_TABLE')
     INSERT INTO #failures (test_name, detail) VALUES (N'help lists USER_TABLE', N'Missing help row.');
 IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'result_kind')
@@ -263,21 +267,113 @@ BEGIN TRY
     INSERT INTO #failures (test_name, detail) VALUES (N'bare call does not list everything', N'The call succeeded.');
 END TRY
 BEGIN CATCH
-    IF ERROR_MESSAGE() NOT LIKE N'%@search_value%'
+    IF ERROR_MESSAGE() NOT LIKE N'%@search_text%'
         INSERT INTO #failures (test_name, detail) VALUES (N'bare call does not list everything', LEFT(ERROR_MESSAGE(), 2000));
 END CATCH;
 
+DELETE FROM #actual;
 BEGIN TRY
+    INSERT INTO #actual (
+        result_kind, database_name, schema_name, object_name, object_type, type_code,
+        parent_schema, parent_name, parent_kind, detail, match_on, definition
+    )
     EXEC dbo.sp_FindDbObject
-        @search_method = N'object',
         @search_column_data_type = N'smallmoney',
         @search_database = N'fdo_main';
-    INSERT INTO #failures (test_name, detail) VALUES (N'object method rejects column type', N'The call succeeded.');
 END TRY
 BEGIN CATCH
-    IF ERROR_MESSAGE() NOT LIKE N'%column%'
-        INSERT INTO #failures (test_name, detail) VALUES (N'object method rejects column type', LEFT(ERROR_MESSAGE(), 2000));
+    INSERT INTO #failures (test_name, detail) VALUES (N'old data type alias', LEFT(ERROR_MESSAGE(), 2000));
 END CATCH;
+
+IF NOT EXISTS (
+    SELECT 1 FROM #actual
+    WHERE object_name = N'fdo_price' AND result_kind = N'COLUMN' AND parent_kind = N'TABLE' AND type_code = N'TABLE_COLUMN'
+)
+    INSERT INTO #failures (test_name, detail) VALUES (N'old data type alias finds the column', N'fdo_price was not labelled as a table column.');
+
+IF NOT EXISTS (
+    SELECT 1 FROM #actual
+    WHERE object_name = N'@fdo_out_price' AND result_kind = N'PARAMETER' AND type_code = N'OUTPUT_PARAMETER' AND parent_kind = N'PROCEDURE'
+)
+    INSERT INTO #failures (test_name, detail) VALUES (N'old data type alias finds the parameter', N'@fdo_out_price was not returned.');
+
+IF EXISTS (SELECT 1 FROM #actual WHERE result_kind IN (N'TABLE', N'JOB', N'VIEW'))
+    INSERT INTO #failures (test_name, detail) VALUES (N'old data type alias does not list other objects', N'A non-usage row was returned.');
+
+DELETE FROM #actual;
+BEGIN TRY
+    INSERT INTO #actual (
+        result_kind, database_name, schema_name, object_name, object_type, type_code,
+        parent_schema, parent_name, parent_kind, detail, match_on, definition
+    )
+    EXEC dbo.sp_FindDbObject
+        @search_value = N'fdo_proc_main',
+        @search_metod = N'object',
+        @search_database = N'fdo_main';
+END TRY
+BEGIN CATCH
+    INSERT INTO #failures (test_name, detail) VALUES (N'old search aliases', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+IF NOT EXISTS (
+    SELECT 1 FROM #actual
+    WHERE object_name = N'fdo_proc_main' AND result_kind = N'PROCEDURE'
+)
+    INSERT INTO #failures (test_name, detail) VALUES (N'old search aliases find the procedure', N'fdo_proc_main was not returned.');
+
+DELETE FROM #actual;
+BEGIN TRY
+    INSERT INTO #actual (
+        result_kind, database_name, schema_name, object_name, object_type, type_code,
+        parent_schema, parent_name, parent_kind, detail, match_on, definition
+    )
+    EXEC dbo.sp_FindDbObject
+        @search_text = N'fdo_proc_main',
+        @search_value = N'fdo_name_that_does_not_exist',
+        @search_method = N'object',
+        @search_metod = N'job',
+        @database_list = N'fdo_main',
+        @search_database = N'fdo_other';
+END TRY
+BEGIN CATCH
+    INSERT INTO #failures (test_name, detail) VALUES (N'new parameter names win', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+IF NOT EXISTS (
+    SELECT 1 FROM #actual
+    WHERE object_name = N'fdo_proc_main' AND result_kind = N'PROCEDURE' AND database_name = N'fdo_main'
+)
+    INSERT INTO #failures (test_name, detail) VALUES (N'new parameter names win', N'The current search text and database were ignored.');
+
+IF EXISTS (
+    SELECT 1 FROM #actual
+    WHERE result_kind = N'JOB' OR database_name = N'fdo_other'
+)
+    INSERT INTO #failures (test_name, detail) VALUES (N'deprecated aliases lose when both are passed', N'An old parameter changed the result.');
+
+DELETE FROM #actual;
+BEGIN TRY
+    INSERT INTO #actual (
+        result_kind, database_name, schema_name, object_name, object_type, type_code,
+        parent_schema, parent_name, parent_kind, detail, match_on, definition
+    )
+    EXEC dbo.sp_FindDbObject
+        @search_data_type = N'smallmoney',
+        @search_column_data_type = N'int',
+        @database_list = N'fdo_main';
+END TRY
+BEGIN CATCH
+    INSERT INTO #failures (test_name, detail) VALUES (N'new data type name wins', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+IF NOT EXISTS (
+    SELECT 1 FROM #actual
+    WHERE object_name = N'fdo_price' AND type_code = N'TABLE_COLUMN' AND database_name = N'fdo_main'
+)
+    INSERT INTO #failures (test_name, detail) VALUES (N'new data type name wins', N'The current data type was ignored.');
+
+IF EXISTS (SELECT 1 FROM #actual WHERE object_name = N'@fdo_in_id')
+    INSERT INTO #failures (test_name, detail) VALUES (N'deprecated data type alias loses', N'The old data type changed the result.');
 
 BEGIN TRY
     EXEC dbo.sp_FindDbObject

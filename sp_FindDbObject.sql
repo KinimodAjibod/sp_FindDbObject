@@ -24,30 +24,27 @@ GO
 
     Parameters
     ----------
-    @search_value              Literal substring. NULL or N'' means no name filter.
+    @search_text               Literal substring. NULL or N'' means no name filter.
                                %, _, [, and \ are matched literally.
-                               With no @search_method, no @search_value, and no
+                               Deprecated alias: @search_value.
+                               With no @search_method, no @search_text, and no
                                type filter, the procedure raises an error instead
                                of listing every object.
-    @search_metod              Backward-compatible spelling. Default object;job;column.
-                               Separators: comma or semicolon.
-    @search_method             Correct spelling. When it is not NULL it wins over
-                               @search_metod and the methods are used exactly.
-                               When it is omitted and @search_metod is left at
-                               object;job;column, a column-type filter searches
-                               columns only and an object-type filter searches
-                               objects only.
-    @search_object_data_type   Limits object-method categories. Accepts legacy codes
-                               (U, V, P, FN, ...) and names (table, view, procedure,
-                               function, trigger, index, ...). Does not filter
-                               column, job, or user results.
-    @search_column_data_type   Column type filter: int, integer, nvarchar(50),
-                               nvarchar(max), decimal(10,2), datetime2(3),
-                               character varying, national character varying,
-                               or a user-defined type name. Separators: comma or
-                               semicolon (commas inside parentheses are kept).
-    @search_database           Database list. NULL searches every online database
-                               except tempdb. Brackets are accepted: [AdventureWorks].
+    @search_method             Methods to search. NULL lets a type filter choose
+                               the scope. Separators: comma or semicolon.
+                               Deprecated alias: @search_metod. The new name wins
+                               when both are passed.
+    @search_object_type        Object type filter. Codes (U, V, P, FN, ...) or
+                               names (table, view, procedure, function, trigger,
+                               index). Deprecated alias: @search_object_data_type.
+    @search_data_type          Data type of columns, routine parameters, and
+                               return values. Examples: int, integer, smallmoney,
+                               nvarchar(50), nvarchar(max), decimal(10,2),
+                               datetime2(3), or a user-defined type name.
+                               Deprecated alias: @search_column_data_type.
+    @database_list             Database list. NULL searches every online database
+                               except tempdb. Brackets are accepted.
+                               Deprecated alias: @search_database.
     @help                      1 returns one help result set and does not search.
     @include_system            1 includes shipped objects, fixed roles, and system
                                schemas. Default 0. An explicit name search can still
@@ -73,13 +70,18 @@ GO
     Result (one result set)
     -----------------------
     result_kind, database_name, schema_name, object_name, object_type, type_code,
-    parent_schema, parent_name, detail, match_on, definition
+    parent_schema, parent_name, parent_kind, detail, match_on, definition
 
     result_kind is a short stable key for the row:
     TABLE, VIEW, PROCEDURE, FUNCTION, TRIGGER, SYNONYM, SEQUENCE, TYPE, SCHEMA,
     INDEX, CONSTRAINT, STATISTIC, XML_SCHEMA, ASSEMBLY, PARTITION, FULLTEXT,
-    BROKER, PLAN_GUIDE, RULE, COLUMN, JOB, USER, ROLE, PERMISSION.
-    type_code is the more specific code (USER_TABLE, CHECK_CONSTRAINT, SQL_USER).
+    BROKER, PLAN_GUIDE, RULE, COLUMN, PARAMETER, JOB, USER, ROLE, PERMISSION.
+    parent_kind uses that same vocabulary for the owner of a column, parameter,
+    index, constraint, statistic, or DML trigger. A table-type column is
+    result_kind COLUMN, type_code TABLE_TYPE_COLUMN, parent_kind TYPE.
+    A parameter is result_kind PARAMETER and type_code INPUT_PARAMETER,
+    OUTPUT_PARAMETER, or RETURN_VALUE.
+    type_code is otherwise the specific code (USER_TABLE, CHECK_CONSTRAINT, SQL_USER).
 
     match_on is name, definition, data_type, catalog, command, step_name,
     securable, or permission.
@@ -90,7 +92,8 @@ GO
     Breaking changes from 1.x
     -------------------------
     One result set instead of a different shape per method.
-    @search_column_data_type is honored, including length, precision, and scale.
+    @search_data_type is honored for columns, parameters, and return values,
+    including length, precision, and scale. Old parameter names still work.
     Search text is a literal substring.
     Shipped objects are omitted unless @include_system = 1 or the name matches.
     Unknown methods and object types raise an error.
@@ -99,34 +102,38 @@ GO
     Examples
     --------
     EXEC dbo.sp_FindDbObject
-        @search_value = N'Customer',
-        @search_database = N'AdventureWorks';
+        @search_text = N'Customer',
+        @database_list = N'AdventureWorks';
 
     EXEC dbo.sp_FindDbObject
-        @search_column_data_type = N'smallmoney';
+        @search_data_type = N'smallmoney';
 
     EXEC dbo.sp_FindDbObject
         @search_method = N'column',
-        @search_column_data_type = N'nvarchar(50);decimal(10,2)',
-        @search_database = N'AdventureWorks';
+        @search_data_type = N'nvarchar(50);decimal(10,2)',
+        @database_list = N'AdventureWorks';
 
     EXEC dbo.sp_FindDbObject
         @search_method = N'object',
-        @search_object_data_type = N'view,procedure,trigger',
-        @search_value = N'Order';
+        @search_object_type = N'view,procedure,trigger',
+        @search_text = N'Order';
 
     EXEC dbo.sp_FindDbObject @help = 1;
 */
 
 CREATE OR ALTER PROCEDURE dbo.sp_FindDbObject
-    @search_value nvarchar(2000) = NULL,                 -- literal substring; NULL or N'' lists without a name filter
-    @search_metod varchar(400) = 'object;job;column',    -- legacy spelling; comma or semicolon separated
-    @search_object_data_type varchar(400) = NULL,        -- object category filter (codes or names)
-    @search_column_data_type varchar(400) = NULL,        -- column type filter, including length and scale
-    @search_database nvarchar(4000) = NULL,              -- database list; NULL = all online databases except tempdb
+    @search_text nvarchar(2000) = NULL,                  -- literal substring; NULL or N'' means no name filter
+    @search_method varchar(400) = NULL,                  -- methods; NULL lets a type filter choose the scope
+    @search_object_type varchar(400) = NULL,             -- object type filter (codes or names)
+    @search_data_type varchar(400) = NULL,               -- data type of columns, parameters, and return values
+    @database_list nvarchar(4000) = NULL,                -- database list; NULL = all online databases except tempdb
     @help bit = 0,                                       -- 1 = return help and do not search
-    @search_method varchar(400) = NULL,                  -- preferred spelling; when set, overrides @search_metod
-    @include_system bit = 0                              -- 1 = include shipped objects and fixed principals
+    @include_system bit = 0,                             -- 1 = include shipped objects and fixed principals
+    @search_value nvarchar(2000) = NULL,                 -- deprecated alias of @search_text
+    @search_metod varchar(400) = NULL,                   -- deprecated alias of @search_method
+    @search_object_data_type varchar(400) = NULL,        -- deprecated alias of @search_object_type
+    @search_column_data_type varchar(400) = NULL,        -- deprecated alias of @search_data_type
+    @search_database nvarchar(4000) = NULL               -- deprecated alias of @database_list
 AS
 BEGIN
     DECLARE @prev_nocount bit = CASE WHEN (@@OPTIONS & 512) = 512 THEN 1 ELSE 0 END;
@@ -138,6 +145,18 @@ BEGIN
     DECLARE @err nvarchar(2048);
 
     SET NOCOUNT ON;
+
+    /* New names win. Old names remain so existing calls keep working. */
+    IF @search_text IS NULL
+        SET @search_text = @search_value;
+    IF @search_method IS NULL
+        SET @search_method = @search_metod;
+    IF @search_object_type IS NULL
+        SET @search_object_type = @search_object_data_type;
+    IF @search_data_type IS NULL
+        SET @search_data_type = @search_column_data_type;
+    IF @database_list IS NULL
+        SET @database_list = @search_database;
 
     DECLARE @display TABLE (
         raw_code nvarchar(60) NOT NULL PRIMARY KEY,
@@ -325,8 +344,8 @@ BEGIN
             SELECT
                 30,
                 N'Parameter',
-                N'@search_value',
-                N'nvarchar(2000) = NULL. Literal substring matched against names and, where noted, definitions.'
+                N'@search_text',
+                N'nvarchar(2000) = NULL. Literal substring matched against names and, where noted, definitions. Deprecated alias: @search_value.'
             UNION ALL
             SELECT
                 30,
@@ -338,25 +357,25 @@ BEGIN
                 30,
                 N'Parameter',
                 N'@search_metod',
-                N'varchar(400) = object;job;column. Legacy spelling of @search_method. Comma or semicolon separated.'
+                N'Deprecated alias of @search_method. Ignored when @search_method is also passed.'
             UNION ALL
             SELECT
                 30,
                 N'Parameter',
-                N'@search_object_data_type',
-                N'varchar(400) = NULL. Filters object-method categories only. Codes (U, V, P, FN, TR, ...) or names (table, view, function, trigger, index).'
+                N'@search_object_type',
+                N'varchar(400) = NULL. Object type filter. Codes (U, V, P, FN, TR, ...) or names (table, view, function, trigger, index). Deprecated alias: @search_object_data_type.'
             UNION ALL
             SELECT
                 30,
                 N'Parameter',
-                N'@search_column_data_type',
-                N'varchar(400) = NULL. Column types such as int, integer, smallmoney, nvarchar(50), nvarchar(max), decimal(10,2), datetime2(3), or an alias type name. Passed alone, this searches columns of that type and nothing else.'
+                N'@search_data_type',
+                N'varchar(400) = NULL. Data type of columns, parameters, and return values, such as int, smallmoney, nvarchar(50), decimal(10,2), or a user-defined type. Passed alone, this returns those usages and nothing else. Deprecated alias: @search_column_data_type.'
             UNION ALL
             SELECT
                 30,
                 N'Parameter',
-                N'@search_database',
-                N'nvarchar(4000) = NULL. Comma or semicolon separated database list. NULL searches every online database except tempdb. [Name] brackets are accepted.'
+                N'@database_list',
+                N'nvarchar(4000) = NULL. Comma or semicolon separated database list. NULL searches every online database except tempdb. Deprecated alias: @search_database.'
             UNION ALL
             SELECT
                 30,
@@ -376,7 +395,7 @@ BEGIN
             UNION ALL
             SELECT 40, N'Method', N'column', N'Columns of tables, views, table types, and table-valued functions.'
             UNION ALL
-            SELECT 40, N'Method', N'job', N'SQL Agent jobs and steps in msdb. Not limited by @search_database.'
+            SELECT 40, N'Method', N'job', N'SQL Agent jobs and steps in msdb. Not limited by @database_list.'
             UNION ALL
             SELECT 40, N'Method', N'user', N'Database users, roles, and server principals (server principals follow the master / all-database rule).'
             UNION ALL
@@ -449,7 +468,9 @@ BEGIN
             UNION ALL
             SELECT 55, N'Result kind', N'RULE', N'Legacy rules.'
             UNION ALL
-            SELECT 55, N'Result kind', N'COLUMN', N'Columns.'
+            SELECT 55, N'Result kind', N'COLUMN', N'Columns. type_code tells the owner: TABLE_COLUMN, VIEW_COLUMN, TABLE_TYPE_COLUMN, or FUNCTION_COLUMN. parent_kind repeats that owner.'
+            UNION ALL
+            SELECT 55, N'Result kind', N'PARAMETER', N'Routine parameters and return values. type_code is INPUT_PARAMETER, OUTPUT_PARAMETER, or RETURN_VALUE.'
             UNION ALL
             SELECT 55, N'Result kind', N'JOB', N'SQL Agent jobs.'
             UNION ALL
@@ -475,27 +496,31 @@ BEGIN
             UNION ALL
             SELECT 60, N'Result column', N'parent_name', N'Parent object, job step, or securable.'
             UNION ALL
+            SELECT 60, N'Result column', N'parent_kind', N'Owner category, using the same words as result_kind. A table-type column has parent_kind TYPE. A parameter has parent_kind PROCEDURE or FUNCTION.'
+            UNION ALL
             SELECT 60, N'Result column', N'detail', N'Type signature, key list, permission, or other short context.'
             UNION ALL
             SELECT 60, N'Result column', N'match_on', N'Why the row was returned: name, definition, data_type, catalog, command, step_name, securable, or permission.'
             UNION ALL
             SELECT 60, N'Result column', N'definition', N'Module body, check or default expression, computed column expression, plan-guide hint, or job command.'
             UNION ALL
-            SELECT 70, N'Example', N'Name search', N'EXEC dbo.sp_FindDbObject @search_value = N''Customer'', @search_database = N''AdventureWorks'';'
+            SELECT 70, N'Example', N'Name search', N'EXEC dbo.sp_FindDbObject @search_text = N''Customer'', @database_list = N''AdventureWorks'';'
             UNION ALL
-            SELECT 70, N'Example', N'Column type only', N'EXEC dbo.sp_FindDbObject @search_column_data_type = N''smallmoney'';'
+            SELECT 70, N'Example', N'Data type only', N'EXEC dbo.sp_FindDbObject @search_data_type = N''smallmoney'';'
             UNION ALL
-            SELECT 70, N'Example', N'Column types', N'EXEC dbo.sp_FindDbObject @search_method = N''column'', @search_column_data_type = N''nvarchar(50);decimal(10,2)'', @search_database = N''AdventureWorks'';'
+            SELECT 70, N'Example', N'Data types', N'EXEC dbo.sp_FindDbObject @search_data_type = N''nvarchar(50);decimal(10,2)'', @database_list = N''AdventureWorks'';'
             UNION ALL
-            SELECT 80, N'Note', N'Default scope', N'Omitting @search_method and leaving @search_metod at object;job;column does not list every object when a type filter is set. A column-type filter returns columns of that type. An object-type filter returns those objects. A search value with neither filter searches objects, jobs, and columns. No value and no type filter raises an error. Pass @search_method to choose the methods yourself.'
+            SELECT 80, N'Note', N'Default scope', N'Omitting @search_method does not list every object when a type filter is set. @search_data_type returns columns, parameters, and return values of that type. @search_object_type returns those objects. @search_text alone searches objects, jobs, and columns. No text and no type filter raises an error.'
             UNION ALL
-            SELECT 70, N'Example', N'Object types', N'EXEC dbo.sp_FindDbObject @search_method = N''object'', @search_object_data_type = N''view,procedure,trigger'', @search_value = N''Order'';'
+            SELECT 80, N'Note', N'Deprecated names', N'@search_value, @search_metod, @search_object_data_type, @search_column_data_type, and @search_database still work. The current name wins when both are passed.'
+            UNION ALL
+            SELECT 70, N'Example', N'Object types', N'EXEC dbo.sp_FindDbObject @search_method = N''object'', @search_object_type = N''view,procedure,trigger'', @search_text = N''Order'';'
             UNION ALL
             SELECT 70, N'Example', N'Help', N'EXEC dbo.sp_FindDbObject @help = 1;'
             UNION ALL
-            SELECT 80, N'Note', N'Jobs', N'Agent jobs are searched whenever the job method is requested, even if @search_database does not include msdb.'
+            SELECT 80, N'Note', N'Jobs', N'Agent jobs are searched whenever the job method is requested, even if @database_list does not include msdb.'
             UNION ALL
-            SELECT 80, N'Note', N'Server objects', N'Server DDL triggers and server principals are included when @search_database is NULL or the list includes master.'
+            SELECT 80, N'Note', N'Server objects', N'Server DDL triggers and server principals are included when @database_list is NULL or the list includes master.'
             UNION ALL
             SELECT 80, N'Note', N'Definitions', N'Matching module text requires VIEW DEFINITION on that module. The match_on value is definition when the name itself did not match.'
         ) AS help_rows
@@ -524,26 +549,52 @@ BEGIN
         IF @include_system IS NULL
             SET @include_system = 0;
 
-        DECLARE @methods nvarchar(400);
+        DECLARE @methods nvarchar(400) = NULL;
+        DECLARE @method_explicit bit = CASE WHEN @search_method IS NOT NULL THEN 1 ELSE 0 END;
 
-        IF @search_method IS NOT NULL
-            SET @methods = CONVERT(nvarchar(400), @search_method);
-        ELSE
-            SET @methods = CONVERT(nvarchar(400), @search_metod);
-
-        IF @methods IS NULL
-            THROW 50001, N'A search method is required. @search_method and @search_metod cannot be NULL. Omit both to use the default object;job;column.', 1;
-
-        SET @methods = REPLACE(REPLACE(REPLACE(REPLACE(@methods, CHAR(13), N''), CHAR(10), N''), CHAR(9), N''), N',', N';');
+        IF @method_explicit = 1
+            SET @methods = REPLACE(REPLACE(REPLACE(REPLACE(CONVERT(nvarchar(400), @search_method), CHAR(13), N''), CHAR(10), N''), CHAR(9), N''), N',', N';');
 
         DECLARE @method_token TABLE (
             token nvarchar(128) NOT NULL PRIMARY KEY
         );
 
+        DECLARE @has_name bit = CASE
+            WHEN @search_text IS NOT NULL AND @search_text <> N'' THEN 1
+            ELSE 0
+        END;
+        DECLARE @has_data_type bit = CASE
+            WHEN @search_data_type IS NOT NULL
+             AND LTRIM(RTRIM(REPLACE(REPLACE(CONVERT(nvarchar(400), @search_data_type), CHAR(13), N''), CHAR(10), N''))) <> N''
+            THEN 1 ELSE 0
+        END;
+        DECLARE @has_obj_filter bit = CASE
+            WHEN @search_object_type IS NOT NULL
+             AND LTRIM(RTRIM(REPLACE(REPLACE(CONVERT(nvarchar(400), @search_object_type), CHAR(13), N''), CHAR(10), N''))) <> N''
+            THEN 1 ELSE 0
+        END;
+
+        IF @method_explicit = 0
+        BEGIN
+            IF @has_obj_filter = 1 AND @has_name = 0 AND @has_data_type = 0
+                SET @methods = N'object';
+            ELSE IF @has_obj_filter = 1 AND @has_name = 1 AND @has_data_type = 0
+                SET @methods = N'object';
+            ELSE IF @has_obj_filter = 1
+                SET @methods = N'object';
+            ELSE IF @has_data_type = 1
+                SET @methods = N'';
+            ELSE IF @has_name = 1
+                SET @methods = N'object;job;column';
+            ELSE
+                THROW 50011, N'Pass @search_text, @search_data_type, or @search_object_type. A call with none of those lists every object. Pass @search_method to list one category, or @help = 1.', 1;
+        END;
+
         INSERT INTO @method_token (token)
         SELECT DISTINCT UPPER(LTRIM(RTRIM(split.value)))
         FROM STRING_SPLIT(@methods, N';') AS split
-        WHERE LTRIM(RTRIM(split.value)) <> N'';
+        WHERE @methods IS NOT NULL
+          AND LTRIM(RTRIM(split.value)) <> N'';
 
         UPDATE @method_token
         SET token = REPLACE(REPLACE(token, N'-', N'_'), N' ', N'_');
@@ -584,56 +635,15 @@ BEGIN
         IF @bad IS NOT NULL
         BEGIN
             IF EXISTS (SELECT 1 FROM @token_map WHERE token = @bad)
-                SET @err = N'"' + @bad + N'" is an object type, not a search method. Pass it in @search_object_data_type. Valid methods: all, object, column, job, user, permission, schema, index, statistic, type, constraint, trigger, xml_schema, assembly, partition, fulltext, broker.';
+                SET @err = N'"' + @bad + N'" is an object type, not a search method. Pass it in @search_object_type. Valid methods: all, object, column, job, user, permission, schema, index, statistic, type, constraint, trigger, xml_schema, assembly, partition, fulltext, broker.';
             ELSE
                 SET @err = N'Unknown search method "' + @bad + N'". Valid methods: all, object, column, job, user, permission, schema, index, statistic, type, constraint, trigger, xml_schema, assembly, partition, fulltext, broker.';
 
             THROW 50001, @err, 1;
         END;
 
-        IF NOT EXISTS (SELECT 1 FROM @method_token)
+        IF @method_explicit = 1 AND NOT EXISTS (SELECT 1 FROM @method_token)
             THROW 50001, N'A search method is required. Valid methods: all, object, column, job, user, permission, schema, index, statistic, type, constraint, trigger, xml_schema, assembly, partition, fulltext, broker.', 1;
-
-        DECLARE @has_name bit = CASE
-            WHEN @search_value IS NOT NULL AND @search_value <> N'' THEN 1
-            ELSE 0
-        END;
-        DECLARE @has_col_filter bit = CASE
-            WHEN @search_column_data_type IS NOT NULL
-             AND LTRIM(RTRIM(REPLACE(REPLACE(CONVERT(nvarchar(400), @search_column_data_type), CHAR(13), N''), CHAR(10), N''))) <> N''
-            THEN 1 ELSE 0
-        END;
-        DECLARE @has_obj_filter bit = CASE
-            WHEN @search_object_data_type IS NOT NULL
-             AND LTRIM(RTRIM(REPLACE(REPLACE(CONVERT(nvarchar(400), @search_object_data_type), CHAR(13), N''), CHAR(10), N''))) <> N''
-            THEN 1 ELSE 0
-        END;
-        /* The default list is implicit only when @search_method was not passed.
-           Any other list, including @search_method = 'object;job;column', is exact. */
-        DECLARE @implicit_methods bit = CASE
-            WHEN @search_method IS NULL
-             AND (SELECT COUNT(*) FROM @method_token) = 3
-             AND EXISTS (SELECT 1 FROM @method_token WHERE token = N'OBJECT')
-             AND EXISTS (SELECT 1 FROM @method_token WHERE token = N'JOB')
-             AND EXISTS (SELECT 1 FROM @method_token WHERE token = N'COLUMN')
-            THEN 1 ELSE 0
-        END;
-
-        IF @implicit_methods = 1
-        BEGIN
-            DELETE FROM @method_token;
-
-            IF @has_col_filter = 1 AND @has_obj_filter = 0
-                INSERT INTO @method_token (token) VALUES (N'COLUMN');
-            ELSE IF @has_obj_filter = 1 AND @has_col_filter = 0
-                INSERT INTO @method_token (token) VALUES (N'OBJECT');
-            ELSE IF @has_col_filter = 1 AND @has_obj_filter = 1
-                INSERT INTO @method_token (token) VALUES (N'OBJECT'), (N'COLUMN');
-            ELSE IF @has_name = 0
-                THROW 50011, N'Pass @search_value, @search_column_data_type, or @search_object_data_type. A call with none of those lists every object, column, and job. Pass @search_method to list one category, or @help = 1 for the parameters.', 1;
-            ELSE
-                INSERT INTO @method_token (token) VALUES (N'OBJECT'), (N'JOB'), (N'COLUMN');
-        END;
 
         DECLARE @m_object bit = 0;
         DECLARE @m_column bit = 0;
@@ -676,9 +686,9 @@ BEGIN
             type_code nvarchar(60) NOT NULL PRIMARY KEY
         );
 
-        IF @search_object_data_type IS NOT NULL
+        IF @search_object_type IS NOT NULL
         BEGIN
-            DECLARE @type_list nvarchar(400) = CONVERT(nvarchar(400), @search_object_data_type);
+            DECLARE @type_list nvarchar(400) = CONVERT(nvarchar(400), @search_object_type);
             SET @type_list = REPLACE(REPLACE(REPLACE(REPLACE(@type_list, CHAR(13), N';'), CHAR(10), N';'), CHAR(9), N''), N',', N';');
 
             DECLARE @type_token TABLE (
@@ -705,7 +715,7 @@ BEGIN
                     N'ROLE', N'ROLES', N'PERMISSION', N'PERMISSIONS', N'SQL_USER',
                     N'LOGIN', N'LOGINS'
                 )
-                    SET @err = N'Object type "' + @bad + N'" is not an object-type filter. Choose column, job, or user with @search_method, and column types with @search_column_data_type.';
+                    SET @err = N'Object type "' + @bad + N'" is not an object-type filter. Choose column, job, or user with @search_method, and column types with @search_data_type.';
                 ELSE
                     SET @err = N'Unknown object type "' + @bad + N'". Use a legacy code such as U, V, P, or FN, or a name such as table, view, procedure, function, trigger, or index. Call @help = 1 for the list.';
 
@@ -784,7 +794,7 @@ BEGIN
 
         DECLARE @do_generic bit = CASE WHEN EXISTS (SELECT 1 FROM #fdo_obj_types) THEN 1 ELSE 0 END;
 
-        DECLARE @do_column bit = @m_column;
+        DECLARE @do_column bit = CASE WHEN @m_column = 1 OR @has_data_type = 1 THEN 1 ELSE 0 END;
         DECLARE @do_job bit = @m_job;
         DECLARE @do_user bit = @m_user;
         DECLARE @permission_mode int = CASE
@@ -866,9 +876,6 @@ BEGIN
              AND (@has_type_filter = 0 OR EXISTS (SELECT 1 FROM #fdo_want WHERE type_code = N'SERVER_TRIGGER'))
             THEN 1 ELSE 0 END;
 
-        IF @has_col_filter = 1 AND @m_column = 0
-            THROW 50012, N'@search_column_data_type applies to columns. Include the column method, or omit @search_method to search columns of that type.', 1;
-
         IF @has_obj_filter = 1
            AND @do_generic = 0
            AND @do_index = 0
@@ -889,13 +896,13 @@ BEGIN
            AND @do_ddl = 0
            AND @do_plan = 0
            AND @do_server_trigger = 0
-            THROW 50013, N'@search_object_data_type does not match @search_method. Omit @search_method to search that object type, or choose a method that returns it.', 1;
+            THROW 50013, N'@search_object_type does not match @search_method. Omit @search_method to search that object type, or choose a method that returns it.', 1;
 
         DECLARE @pattern nvarchar(max) = NULL;
 
-        IF @search_value IS NOT NULL AND @search_value <> N''
+        IF @search_text IS NOT NULL AND @search_text <> N''
         BEGIN
-            SET @pattern = N'%' + REPLACE(REPLACE(REPLACE(REPLACE(@search_value,
+            SET @pattern = N'%' + REPLACE(REPLACE(REPLACE(REPLACE(@search_text,
                 N'\', N'\\'),
                 N'%', N'\%'),
                 N'_', N'\_'),
@@ -910,10 +917,10 @@ BEGIN
             scale_value int NULL
         );
 
-        IF @search_column_data_type IS NOT NULL
-           AND LTRIM(RTRIM(REPLACE(REPLACE(@search_column_data_type, CHAR(13), N''), CHAR(10), N''))) <> N''
+        IF @search_data_type IS NOT NULL
+           AND LTRIM(RTRIM(REPLACE(REPLACE(@search_data_type, CHAR(13), N''), CHAR(10), N''))) <> N''
         BEGIN
-            DECLARE @col_list nvarchar(400) = REPLACE(REPLACE(REPLACE(CONVERT(nvarchar(400), @search_column_data_type), CHAR(13), N';'), CHAR(10), N';'), CHAR(9), N' ');
+            DECLARE @col_list nvarchar(400) = REPLACE(REPLACE(REPLACE(CONVERT(nvarchar(400), @search_data_type), CHAR(13), N';'), CHAR(10), N';'), CHAR(9), N' ');
             DECLARE @col_len int = LEN(@col_list);
             DECLARE @col_pos int = 1;
             DECLARE @col_depth int = 0;
@@ -1081,10 +1088,11 @@ BEGIN
         END;
 
         DECLARE @has_coltype bit = CASE WHEN EXISTS (SELECT 1 FROM #fdo_coltypes) THEN 1 ELSE 0 END;
+        DECLARE @do_parameter bit = @has_coltype;
         DECLARE @database_filter bit = 0;
 
-        IF @search_database IS NOT NULL
-           AND LTRIM(RTRIM(REPLACE(REPLACE(CONVERT(nvarchar(4000), @search_database), CHAR(13), N''), CHAR(10), N''))) <> N''
+        IF @database_list IS NOT NULL
+           AND LTRIM(RTRIM(REPLACE(REPLACE(CONVERT(nvarchar(4000), @database_list), CHAR(13), N''), CHAR(10), N''))) <> N''
             SET @database_filter = 1;
 
         CREATE TABLE #fdo_requested (
@@ -1097,7 +1105,7 @@ BEGIN
 
         IF @database_filter = 1
         BEGIN
-            DECLARE @db_list nvarchar(4000) = REPLACE(REPLACE(REPLACE(CONVERT(nvarchar(4000), @search_database), CHAR(13), N';'), CHAR(10), N';'), N',', N';');
+            DECLARE @db_list nvarchar(4000) = REPLACE(REPLACE(REPLACE(CONVERT(nvarchar(4000), @database_list), CHAR(13), N';'), CHAR(10), N';'), N',', N';');
 
             INSERT INTO #fdo_requested (token)
             SELECT DISTINCT
@@ -1199,6 +1207,7 @@ BEGIN
             type_code nvarchar(128) NULL,
             parent_schema nvarchar(256) NULL,
             parent_name nvarchar(256) NULL,
+            parent_kind nvarchar(40) NULL,
             detail nvarchar(4000) NULL,
             match_on nvarchar(40) NOT NULL,
             definition nvarchar(max) NULL
@@ -1213,7 +1222,7 @@ BEGIN
         SET @q_generic = @q_generic + N'
 INSERT INTO #fdo_results (
     database_name, schema_name, object_name, object_type, type_code,
-    parent_schema, parent_name, detail, match_on, definition
+    parent_schema, parent_name, parent_kind, detail, match_on, definition
 )
 SELECT
     @database_name,
@@ -1223,6 +1232,16 @@ SELECT
     RTRIM(obj.type),
     psch.name,
     parent_obj.name,
+    CASE RTRIM(parent_obj.type)
+        WHEN N''U'' THEN N''TABLE''
+        WHEN N''V'' THEN N''VIEW''
+        WHEN N''TT'' THEN N''TYPE''
+        WHEN N''IF'' THEN N''FUNCTION''
+        WHEN N''TF'' THEN N''FUNCTION''
+        WHEN N''FT'' THEN N''FUNCTION''
+        WHEN N''ET'' THEN N''TABLE''
+        ELSE NULL
+    END,
     LEFT(CASE RTRIM(obj.type)
         WHEN N''SN'' THEN syn.base_object_name
         WHEN N''SO'' THEN TYPE_NAME(seq.system_type_id)
@@ -1328,16 +1347,44 @@ WHERE obj.name IS NOT NULL
         SET @q_column = @q_column + N'
 INSERT INTO #fdo_results (
     database_name, schema_name, object_name, object_type, type_code,
-    parent_schema, parent_name, detail, match_on, definition
+    parent_schema, parent_name, parent_kind, detail, match_on, definition
 )
 SELECT
     @database_name,
     COALESCE(ttsch.name, sch.name),
     col.name,
-    N''Column'',
-    N''COLUMN'',
+    CASE obj.type
+        WHEN N''U'' THEN N''Table column''
+        WHEN N''V'' THEN N''View column''
+        WHEN N''TT'' THEN N''Table type column''
+        WHEN N''IF'' THEN N''Function column''
+        WHEN N''TF'' THEN N''Function column''
+        WHEN N''FT'' THEN N''Function column''
+        WHEN N''ET'' THEN N''External table column''
+        ELSE N''Column''
+    END,
+    CASE obj.type
+        WHEN N''U'' THEN N''TABLE_COLUMN''
+        WHEN N''V'' THEN N''VIEW_COLUMN''
+        WHEN N''TT'' THEN N''TABLE_TYPE_COLUMN''
+        WHEN N''IF'' THEN N''FUNCTION_COLUMN''
+        WHEN N''TF'' THEN N''FUNCTION_COLUMN''
+        WHEN N''FT'' THEN N''FUNCTION_COLUMN''
+        WHEN N''ET'' THEN N''TABLE_COLUMN''
+        ELSE N''COLUMN''
+    END,
     COALESCE(ttsch.name, sch.name),
     COALESCE(tt.name, obj.name),
+    CASE obj.type
+        WHEN N''U'' THEN N''TABLE''
+        WHEN N''V'' THEN N''VIEW''
+        WHEN N''TT'' THEN N''TYPE''
+        WHEN N''IF'' THEN N''FUNCTION''
+        WHEN N''TF'' THEN N''FUNCTION''
+        WHEN N''FT'' THEN N''FUNCTION''
+        WHEN N''ET'' THEN N''TABLE''
+        ELSE NULL
+    END,
     LEFT(
         CASE WHEN cc.column_id IS NOT NULL THEN N''computed '' ELSE N'''' END
         + CASE
@@ -1449,7 +1496,7 @@ WHERE col.name IS NOT NULL
         DECLARE @q_index nvarchar(max) = N'
 INSERT INTO #fdo_results (
     database_name, schema_name, object_name, object_type, type_code,
-    parent_schema, parent_name, detail, match_on, definition
+    parent_schema, parent_name, parent_kind, detail, match_on, definition
 )
 SELECT
     @database_name,
@@ -1468,6 +1515,7 @@ SELECT
     N''INDEX'',
     sch.name,
     obj.name,
+    CASE obj.type WHEN N''V'' THEN N''VIEW'' WHEN N''TT'' THEN N''TYPE'' ELSE N''TABLE'' END,
     LEFT(
         ISNULL(ix.type_desc, N''INDEX'')
         + N'' (''
@@ -1511,7 +1559,7 @@ WHERE ix.name IS NOT NULL
         DECLARE @q_statistic nvarchar(max) = N'
 INSERT INTO #fdo_results (
     database_name, schema_name, object_name, object_type, type_code,
-    parent_schema, parent_name, detail, match_on, definition
+    parent_schema, parent_name, parent_kind, detail, match_on, definition
 )
 SELECT
     @database_name,
@@ -1521,6 +1569,7 @@ SELECT
     N''STATISTIC'',
     sch.name,
     obj.name,
+    CASE obj.type WHEN N''V'' THEN N''VIEW'' WHEN N''TT'' THEN N''TYPE'' ELSE N''TABLE'' END,
     LEFT(
         CASE
             WHEN st.user_created = 1 THEN N''user-created''
@@ -2159,6 +2208,126 @@ WHERE perm.permission_name IS NOT NULL
         )
       );';
 
+        DECLARE @q_parameter nvarchar(max) = N'
+INSERT INTO #fdo_results (
+    database_name, schema_name, object_name, object_type, type_code,
+    parent_schema, parent_name, parent_kind, detail, match_on, definition
+)
+SELECT
+    @database_name,
+    sch.name,
+    CASE WHEN prm.parameter_id = 0 OR prm.name = N'''' THEN N''(return)'' ELSE prm.name END,
+    CASE
+        WHEN prm.parameter_id = 0 THEN N''Return value''
+        WHEN prm.is_output = 1 THEN N''Output parameter''
+        ELSE N''Input parameter''
+    END,
+    CASE
+        WHEN prm.parameter_id = 0 THEN N''RETURN_VALUE''
+        WHEN prm.is_output = 1 THEN N''OUTPUT_PARAMETER''
+        ELSE N''INPUT_PARAMETER''
+    END,
+    sch.name,
+    obj.name,
+    CASE
+        WHEN obj.type IN (N''FN'', N''IF'', N''TF'', N''FS'', N''FT'', N''AF'') THEN N''FUNCTION''
+        ELSE N''PROCEDURE''
+    END,
+    LEFT(
+        CASE
+            WHEN ut.is_table_type = 1 THEN ISNULL(tsch.name + N''.'', N'''') + ut.name
+            WHEN ut.user_type_id <> ut.system_type_id THEN ISNULL(tsch.name + N''.'', N'''') + ut.name + N'' ('' + fmt.formatted + N'')''
+            ELSE fmt.formatted
+        END
+        + CASE
+            WHEN prm.parameter_id = 0 THEN N'' return''
+            WHEN prm.is_output = 1 THEN N'' output''
+            ELSE N'' input''
+          END
+    , 4000),
+    CASE
+        WHEN @pattern IS NOT NULL
+         AND prm.name COLLATE DATABASE_DEFAULT LIKE @pattern COLLATE DATABASE_DEFAULT ESCAPE N''\'' THEN N''name''
+        WHEN @pattern IS NOT NULL
+         AND obj.name COLLATE DATABASE_DEFAULT LIKE @pattern COLLATE DATABASE_DEFAULT ESCAPE N''\'' THEN N''parent''
+        ELSE N''data_type''
+    END,
+    NULL
+FROM sys.parameters AS prm
+INNER JOIN sys.objects AS obj
+    ON obj.object_id = prm.object_id
+INNER JOIN sys.schemas AS sch
+    ON sch.schema_id = obj.schema_id
+INNER JOIN sys.types AS ut
+    ON ut.user_type_id = prm.user_type_id
+LEFT JOIN sys.types AS bt
+    ON bt.user_type_id = ut.system_type_id
+   AND ut.is_table_type = 0
+LEFT JOIN sys.schemas AS tsch
+    ON tsch.schema_id = ut.schema_id
+   AND (ut.user_type_id <> ut.system_type_id OR ut.is_table_type = 1)
+CROSS APPLY (
+    SELECT CASE
+        WHEN bt.name IN (N''varchar'', N''char'', N''varbinary'', N''binary'')
+            THEN bt.name + N''('' + CASE WHEN prm.max_length = -1 THEN N''max'' ELSE CONVERT(nvarchar(10), prm.max_length) END + N'')''
+        WHEN bt.name IN (N''nvarchar'', N''nchar'')
+            THEN bt.name + N''('' + CASE WHEN prm.max_length = -1 THEN N''max'' ELSE CONVERT(nvarchar(10), prm.max_length / 2) END + N'')''
+        WHEN bt.name IN (N''decimal'', N''numeric'')
+            THEN bt.name + N''('' + CONVERT(nvarchar(10), prm.precision) + N'','' + CONVERT(nvarchar(10), prm.scale) + N'')''
+        WHEN bt.name IN (N''datetime2'', N''datetimeoffset'', N''time'')
+            THEN bt.name + N''('' + CONVERT(nvarchar(10), prm.scale) + N'')''
+        ELSE bt.name
+    END AS formatted
+) AS fmt
+WHERE obj.type IN (N''P'', N''PC'', N''FN'', N''IF'', N''TF'', N''FS'', N''FT'', N''AF'', N''X'', N''RF'')
+  AND (@include_system = 1 OR obj.is_ms_shipped = 0)
+  AND (
+        @pattern IS NULL
+        OR prm.name COLLATE DATABASE_DEFAULT LIKE @pattern COLLATE DATABASE_DEFAULT ESCAPE N''\''
+        OR obj.name COLLATE DATABASE_DEFAULT LIKE @pattern COLLATE DATABASE_DEFAULT ESCAPE N''\''
+      )
+  AND EXISTS (
+        SELECT 1
+        FROM #fdo_coltypes AS ct
+        WHERE (
+                LOWER(ut.name) COLLATE Latin1_General_CI_AS = ct.base_name COLLATE Latin1_General_CI_AS
+                OR LOWER(bt.name) COLLATE Latin1_General_CI_AS = ct.base_name COLLATE Latin1_General_CI_AS
+                OR (
+                    ct.base_name COLLATE Latin1_General_CI_AS IN (N''decimal'' COLLATE Latin1_General_CI_AS, N''numeric'' COLLATE Latin1_General_CI_AS)
+                    AND LOWER(bt.name) COLLATE Latin1_General_CI_AS IN (N''decimal'' COLLATE Latin1_General_CI_AS, N''numeric'' COLLATE Latin1_General_CI_AS)
+                )
+              )
+          AND (
+                ct.match_kind COLLATE Latin1_General_CI_AS = N''any'' COLLATE Latin1_General_CI_AS
+                OR (
+                    ct.match_kind COLLATE Latin1_General_CI_AS = N''char'' COLLATE Latin1_General_CI_AS
+                    AND (
+                        (ct.length_value = -1 AND prm.max_length = -1)
+                        OR (
+                            ct.length_value > 0
+                            AND prm.max_length = CASE
+                                WHEN LOWER(bt.name) COLLATE Latin1_General_CI_AS IN (N''nvarchar'' COLLATE Latin1_General_CI_AS, N''nchar'' COLLATE Latin1_General_CI_AS) THEN ct.length_value * 2
+                                ELSE ct.length_value
+                            END
+                        )
+                    )
+                )
+                OR (
+                    ct.match_kind COLLATE Latin1_General_CI_AS = N''decimal'' COLLATE Latin1_General_CI_AS
+                    AND prm.precision = ct.precision_value
+                    AND (ct.scale_value IS NULL OR prm.scale = ct.scale_value)
+                )
+                OR (
+                    ct.match_kind COLLATE Latin1_General_CI_AS = N''scale'' COLLATE Latin1_General_CI_AS
+                    AND prm.scale = ct.scale_value
+                )
+                OR (
+                    ct.match_kind COLLATE Latin1_General_CI_AS = N''precision'' COLLATE Latin1_General_CI_AS
+                    AND prm.precision = ct.precision_value
+                )
+              )
+      );';
+
         SET @db = NULL;
         SELECT TOP (1) @db = database_name
         FROM #fdo_dbs
@@ -2177,6 +2346,13 @@ WHERE perm.permission_name IS NOT NULL
             BEGIN
                 SET @category = N'columns in ' + @db;
                 SET @stmt = N'USE ' + QUOTENAME(@db) + N';' + @q_column;
+                EXEC sys.sp_executesql @stmt, @params, @db, @pattern, @include_system, @has_type_filter, @has_coltype, @permission_mode;
+            END;
+
+            IF @do_parameter = 1
+            BEGIN
+                SET @category = N'parameters in ' + @db;
+                SET @stmt = N'USE ' + QUOTENAME(@db) + N';' + @q_parameter;
                 EXEC sys.sp_executesql @stmt, @params, @db, @pattern, @include_system, @has_type_filter, @has_coltype, @permission_mode;
             END;
 
@@ -2539,6 +2715,13 @@ WHERE sp.name IS NOT NULL
                 WHEN N'PLAN_GUIDE' THEN N'PLAN_GUIDE'
                 WHEN N'RULE' THEN N'RULE'
                 WHEN N'COLUMN' THEN N'COLUMN'
+                WHEN N'TABLE_COLUMN' THEN N'COLUMN'
+                WHEN N'VIEW_COLUMN' THEN N'COLUMN'
+                WHEN N'TABLE_TYPE_COLUMN' THEN N'COLUMN'
+                WHEN N'FUNCTION_COLUMN' THEN N'COLUMN'
+                WHEN N'INPUT_PARAMETER' THEN N'PARAMETER'
+                WHEN N'OUTPUT_PARAMETER' THEN N'PARAMETER'
+                WHEN N'RETURN_VALUE' THEN N'PARAMETER'
                 WHEN N'JOB' THEN N'JOB'
                 WHEN N'PERMISSION' THEN N'PERMISSION'
                 WHEN N'SQL_USER' THEN N'USER'
@@ -2567,6 +2750,7 @@ WHERE sp.name IS NOT NULL
             type_code,
             parent_schema,
             parent_name,
+            parent_kind,
             detail,
             match_on,
             definition

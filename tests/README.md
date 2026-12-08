@@ -45,11 +45,13 @@ Columns are checked by name and by type, including `nvarchar(50)`, `nvarchar(max
 - no match, NULL search text, and empty search text
 - an unknown method, an unknown object type, a malformed column type, `tempdb`, and a missing database
 - search text and a database list that would be dangerous if they were concatenated into SQL
-- `@search_metod` still works, and `@search_method` wins when both are passed
-- `@search_column_data_type = 'smallmoney'` with no method returns only `smallmoney` columns (`result_kind` `COLUMN`)
+- the old parameter names still work, and the current name wins when both are passed
+- `@search_data_type = 'smallmoney'` with no method returns the `smallmoney` table column (`TABLE_COLUMN`, `parent_kind` `TABLE`) and the `smallmoney` output parameter (`OUTPUT_PARAMETER`, `parent_kind` `PROCEDURE`), and no other kinds
+- table-type columns are `TABLE_TYPE_COLUMN` with `parent_kind` `TYPE`, view columns are `VIEW_COLUMN` with `parent_kind` `VIEW`, and table-valued function columns are `FUNCTION_COLUMN` with `parent_kind` `FUNCTION`
+- input parameters, output parameters, return values, and table-type parameters are `result_kind` `PARAMETER` and name the parameter, the direction, and the owning procedure or function
 - an object-type filter with no method returns only that kind of object
-- a call with no search value and no type filter raises an error
-- every returned type asserts `result_kind` (`TABLE`, `VIEW`, `PROCEDURE`, `COLUMN`, `JOB`, `USER`, `CONSTRAINT`, and the other stable keys)
+- a call with no search text and no type filter raises an error
+- every returned type asserts `result_kind` (`TABLE`, `VIEW`, `PROCEDURE`, `COLUMN`, `PARAMETER`, `JOB`, `USER`, `CONSTRAINT`, and the other stable keys)
 - `@help = 1` returns the parameter list even when the method argument is NULL
 - the caller's database, `NOCOUNT`, `XACT_ABORT`, and isolation level are restored
 
