@@ -1,0 +1,372 @@
+/*
+    Run every row in fdo_main.dbo.fdo_manifest and the negative cases.
+    Exits with an error if any assertion fails.
+*/
+SET NOCOUNT ON;
+SET XACT_ABORT OFF;
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+
+USE master;
+GO
+
+IF DB_ID(N'fdo_main') IS NULL
+    THROW 50901, N'fdo_main does not exist. Run tests/01_setup.sql first.', 1;
+
+CREATE TABLE #actual (
+    database_name nvarchar(256) NULL,
+    schema_name nvarchar(256) NULL,
+    object_name nvarchar(256) NULL,
+    object_type nvarchar(256) NULL,
+    type_code nvarchar(128) NULL,
+    parent_schema nvarchar(256) NULL,
+    parent_name nvarchar(256) NULL,
+    detail nvarchar(4000) NULL,
+    match_on nvarchar(40) NULL,
+    definition nvarchar(max) NULL
+);
+
+CREATE TABLE #failures (
+    test_name nvarchar(200) NOT NULL,
+    detail nvarchar(2000) NOT NULL
+);
+
+CREATE TABLE #grp (
+    group_id int IDENTITY(1, 1) NOT NULL PRIMARY KEY,
+    search_value nvarchar(2000) NULL,
+    empty_search bit NOT NULL,
+    pass_method nvarchar(400) NULL,
+    pass_metod nvarchar(400) NULL,
+    omit_methods bit NOT NULL,
+    object_type_filter nvarchar(400) NULL,
+    column_type_filter nvarchar(400) NULL,
+    search_database nvarchar(4000) NULL,
+    include_system bit NOT NULL
+);
+
+INSERT INTO #grp (
+    search_value, empty_search, pass_method, pass_metod, omit_methods,
+    object_type_filter, column_type_filter, search_database, include_system
+)
+SELECT DISTINCT
+    search_value, empty_search, pass_method, pass_metod, omit_methods,
+    object_type_filter, column_type_filter, search_database, include_system
+FROM fdo_main.dbo.fdo_manifest;
+
+DECLARE @group_id int = 0;
+DECLARE @search_value nvarchar(2000);
+DECLARE @empty_search bit;
+DECLARE @pass_method nvarchar(400);
+DECLARE @pass_metod nvarchar(400);
+DECLARE @omit_methods bit;
+DECLARE @object_type_filter nvarchar(400);
+DECLARE @column_type_filter nvarchar(400);
+DECLARE @search_database nvarchar(4000);
+DECLARE @include_system bit;
+DECLARE @sample nvarchar(200);
+DECLARE @exec_error nvarchar(2000);
+DECLARE @ran int = 0;
+
+WHILE 1 = 1
+BEGIN
+    SELECT TOP (1)
+        @group_id = group_id,
+        @search_value = CASE WHEN empty_search = 1 THEN N'' ELSE search_value END,
+        @empty_search = empty_search,
+        @pass_method = pass_method,
+        @pass_metod = pass_metod,
+        @omit_methods = omit_methods,
+        @object_type_filter = object_type_filter,
+        @column_type_filter = column_type_filter,
+        @search_database = search_database,
+        @include_system = include_system
+    FROM #grp
+    WHERE group_id > @group_id
+    ORDER BY group_id;
+
+    IF @@ROWCOUNT = 0
+        BREAK;
+
+    SET @ran = @ran + 1;
+    SELECT TOP (1) @sample = test_name
+    FROM fdo_main.dbo.fdo_manifest AS m
+    WHERE (m.search_value = @search_value OR (m.search_value IS NULL AND @search_value IS NULL) OR (@empty_search = 1 AND m.empty_search = 1 AND m.search_value IS NULL))
+      AND m.empty_search = @empty_search
+      AND (m.pass_method = @pass_method OR (m.pass_method IS NULL AND @pass_method IS NULL))
+      AND (m.pass_metod = @pass_metod OR (m.pass_metod IS NULL AND @pass_metod IS NULL))
+      AND m.omit_methods = @omit_methods
+      AND (m.object_type_filter = @object_type_filter OR (m.object_type_filter IS NULL AND @object_type_filter IS NULL))
+      AND (m.column_type_filter = @column_type_filter OR (m.column_type_filter IS NULL AND @column_type_filter IS NULL))
+      AND (m.search_database = @search_database OR (m.search_database IS NULL AND @search_database IS NULL))
+      AND m.include_system = @include_system;
+
+    RAISERROR(N'[%d] %s', 0, 1, @ran, @sample) WITH NOWAIT;
+
+    DELETE FROM #actual;
+    SET @exec_error = NULL;
+
+    BEGIN TRY
+        IF @omit_methods = 1
+        BEGIN
+            INSERT INTO #actual (
+                database_name, schema_name, object_name, object_type, type_code,
+                parent_schema, parent_name, detail, match_on, definition
+            )
+            EXEC dbo.sp_FindDbObject
+                @search_value = @search_value,
+                @search_object_data_type = @object_type_filter,
+                @search_column_data_type = @column_type_filter,
+                @search_database = @search_database,
+                @include_system = @include_system;
+        END
+        ELSE IF @pass_method IS NOT NULL AND @pass_metod IS NOT NULL
+        BEGIN
+            INSERT INTO #actual (
+                database_name, schema_name, object_name, object_type, type_code,
+                parent_schema, parent_name, detail, match_on, definition
+            )
+            EXEC dbo.sp_FindDbObject
+                @search_value = @search_value,
+                @search_method = @pass_method,
+                @search_metod = @pass_metod,
+                @search_object_data_type = @object_type_filter,
+                @search_column_data_type = @column_type_filter,
+                @search_database = @search_database,
+                @include_system = @include_system;
+        END
+        ELSE IF @pass_method IS NOT NULL
+        BEGIN
+            INSERT INTO #actual (
+                database_name, schema_name, object_name, object_type, type_code,
+                parent_schema, parent_name, detail, match_on, definition
+            )
+            EXEC dbo.sp_FindDbObject
+                @search_value = @search_value,
+                @search_method = @pass_method,
+                @search_object_data_type = @object_type_filter,
+                @search_column_data_type = @column_type_filter,
+                @search_database = @search_database,
+                @include_system = @include_system;
+        END
+        ELSE
+        BEGIN
+            INSERT INTO #actual (
+                database_name, schema_name, object_name, object_type, type_code,
+                parent_schema, parent_name, detail, match_on, definition
+            )
+            EXEC dbo.sp_FindDbObject
+                @search_value = @search_value,
+                @search_metod = @pass_metod,
+                @search_object_data_type = @object_type_filter,
+                @search_column_data_type = @column_type_filter,
+                @search_database = @search_database,
+                @include_system = @include_system;
+        END
+    END TRY
+    BEGIN CATCH
+        SET @exec_error = ERROR_MESSAGE();
+    END CATCH;
+
+    INSERT INTO #failures (test_name, detail)
+    SELECT
+        m.test_name,
+        CASE
+            WHEN @exec_error IS NOT NULL THEN LEFT(N'Search failed: ' + @exec_error, 2000)
+            WHEN m.absent = 1 AND counts.matched_rows <> 0 THEN LEFT(N'Expected no row, found ' + CONVERT(nvarchar(20), counts.matched_rows) + N'.', 2000)
+            WHEN m.absent = 0 AND m.expect_count IS NOT NULL AND counts.matched_rows <> m.expect_count THEN LEFT(N'Expected ' + CONVERT(nvarchar(20), m.expect_count) + N' row(s), found ' + CONVERT(nvarchar(20), counts.matched_rows) + N'.', 2000)
+            WHEN m.absent = 0 AND m.expect_count IS NULL AND counts.matched_rows < 1 THEN N'Expected a matching row and found none.'
+            ELSE N'Assertion did not match.'
+        END
+    FROM fdo_main.dbo.fdo_manifest AS m
+    CROSS APPLY (
+        SELECT COUNT(*) AS matched_rows
+        FROM #actual AS a
+        WHERE (
+                (m.expect_database_null = 1 AND a.database_name IS NULL)
+                OR (
+                    m.expect_database_null = 0
+                    AND (m.expect_database IS NULL OR a.database_name = m.expect_database)
+                )
+              )
+          AND (m.expect_schema IS NULL OR a.schema_name = m.expect_schema)
+          AND (m.expect_object IS NULL OR a.object_name = m.expect_object)
+          AND (m.expect_type IS NULL OR a.type_code = m.expect_type)
+          AND (m.expect_object_type IS NULL OR a.object_type = m.expect_object_type)
+          AND (m.expect_parent IS NULL OR a.parent_name = m.expect_parent)
+          AND (m.expect_match IS NULL OR a.match_on = m.expect_match)
+          AND (m.expect_detail_like IS NULL OR a.detail LIKE m.expect_detail_like)
+    ) AS counts
+    WHERE (
+            @exec_error IS NOT NULL
+            OR (m.absent = 1 AND counts.matched_rows <> 0)
+            OR (m.absent = 0 AND m.expect_count IS NOT NULL AND counts.matched_rows <> m.expect_count)
+            OR (m.absent = 0 AND m.expect_count IS NULL AND counts.matched_rows < 1)
+          )
+      AND (m.search_value = (SELECT g.search_value FROM #grp AS g WHERE g.group_id = @group_id) OR (m.search_value IS NULL AND (SELECT g.search_value FROM #grp AS g WHERE g.group_id = @group_id) IS NULL))
+      AND m.empty_search = @empty_search
+      AND (m.pass_method = @pass_method OR (m.pass_method IS NULL AND @pass_method IS NULL))
+      AND (m.pass_metod = @pass_metod OR (m.pass_metod IS NULL AND @pass_metod IS NULL))
+      AND m.omit_methods = @omit_methods
+      AND (m.object_type_filter = @object_type_filter OR (m.object_type_filter IS NULL AND @object_type_filter IS NULL))
+      AND (m.column_type_filter = @column_type_filter OR (m.column_type_filter IS NULL AND @column_type_filter IS NULL))
+      AND (m.search_database = @search_database OR (m.search_database IS NULL AND @search_database IS NULL))
+      AND m.include_system = @include_system;
+END;
+
+PRINT N'Negative cases';
+
+CREATE TABLE #help (
+    section nvarchar(40) NOT NULL,
+    item nvarchar(256) NULL,
+    description nvarchar(max) NULL
+);
+
+DELETE FROM #help;
+
+BEGIN TRY
+    INSERT INTO #help (section, item, description)
+    EXEC dbo.sp_FindDbObject @help = 1, @search_metod = NULL;
+END TRY
+BEGIN CATCH
+    INSERT INTO #failures (test_name, detail)
+    VALUES (N'help result', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_method')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_method', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_metod')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_metod', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_column_data_type')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists column data type', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'@search_value')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists @search_value', N'Missing help row.');
+IF NOT EXISTS (SELECT 1 FROM #help WHERE item = N'USER_TABLE')
+    INSERT INTO #failures (test_name, detail) VALUES (N'help lists USER_TABLE', N'Missing help row.');
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject @search_metod = NULL, @search_database = N'fdo_main';
+    INSERT INTO #failures (test_name, detail) VALUES (N'null method errors', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%method%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'null method errors', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject @search_method = N'not_a_method', @search_database = N'fdo_main';
+    INSERT INTO #failures (test_name, detail) VALUES (N'unknown method errors', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%not_a_method%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'unknown method errors', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject @search_method = N';;;', @search_database = N'fdo_main';
+    INSERT INTO #failures (test_name, detail) VALUES (N'empty method errors', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%method%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'empty method errors', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject
+        @search_method = N'object',
+        @search_object_data_type = N'NOT_A_TYPE',
+        @search_database = N'fdo_main';
+    INSERT INTO #failures (test_name, detail) VALUES (N'unknown object type errors', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%NOT_A_TYPE%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'unknown object type errors', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject @search_method = N'object', @search_database = N'tempdb';
+    INSERT INTO #failures (test_name, detail) VALUES (N'tempdb is rejected', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%tempdb%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'tempdb is rejected', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject @search_method = N'object', @search_database = N'fdo_missing_db';
+    INSERT INTO #failures (test_name, detail) VALUES (N'missing database errors', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%fdo_missing_db%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'missing database errors', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject
+        @search_method = N'object',
+        @search_database = N'fdo_main''; DROP DATABASE fdo_main;--';
+    INSERT INTO #failures (test_name, detail) VALUES (N'database text is not executed', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%not found%' AND ERROR_MESSAGE() NOT LIKE N'%Database%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'database text is not executed', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+IF DB_ID(N'fdo_main') IS NULL
+    INSERT INTO #failures (test_name, detail) VALUES (N'database still exists after injection', N'fdo_main was dropped.');
+
+IF OBJECT_ID(N'fdo_main.dbo.fdo_table_main') IS NULL
+    INSERT INTO #failures (test_name, detail) VALUES (N'table still exists after injection', N'fdo_table_main was dropped.');
+
+BEGIN TRY
+    EXEC dbo.sp_FindDbObject
+        @search_method = N'column',
+        @search_column_data_type = N'nvarchar(',
+        @search_database = N'fdo_main';
+    INSERT INTO #failures (test_name, detail) VALUES (N'malformed column type errors', N'The call succeeded.');
+END TRY
+BEGIN CATCH
+    IF ERROR_MESSAGE() NOT LIKE N'%nvarchar(%'
+        INSERT INTO #failures (test_name, detail) VALUES (N'malformed column type errors', LEFT(ERROR_MESSAGE(), 2000));
+END CATCH;
+
+IF DB_NAME() <> N'master'
+    INSERT INTO #failures (test_name, detail) VALUES (N'session database restored', N'Current database is ' + DB_NAME() + N'.');
+
+IF (@@OPTIONS & 16384) = 16384
+    INSERT INTO #failures (test_name, detail) VALUES (N'XACT_ABORT restored', N'XACT_ABORT stayed ON.');
+
+IF (@@OPTIONS & 512) = 0
+    INSERT INTO #failures (test_name, detail) VALUES (N'NOCOUNT restored', N'NOCOUNT was turned off.');
+
+IF (
+    SELECT transaction_isolation_level
+    FROM sys.dm_exec_sessions
+    WHERE session_id = @@SPID
+) <> 2
+    INSERT INTO #failures (test_name, detail) VALUES (N'isolation restored', N'Transaction isolation level changed.');
+
+PRINT N'Feature log';
+SELECT feature, status, detail
+FROM fdo_main.dbo.fdo_feature_log
+ORDER BY feature;
+
+DECLARE @failed int = (SELECT COUNT(*) FROM #failures);
+DECLARE @assertions int = (SELECT COUNT(*) FROM fdo_main.dbo.fdo_manifest);
+
+IF @failed > 0
+BEGIN
+    SELECT test_name, detail
+    FROM #failures
+    ORDER BY test_name;
+
+    DECLARE @msg nvarchar(200) = N'FAILED ' + CONVERT(nvarchar(20), @failed) + N' assertion(s) out of ' + CONVERT(nvarchar(20), @assertions) + N' manifest rows.';
+    THROW 50900, @msg, 1;
+END;
+
+SELECT
+    N'ALL TESTS PASSED' AS result,
+    @assertions AS manifest_rows,
+    @ran AS searches,
+    CONVERT(nvarchar(40), SERVERPROPERTY(N'ProductVersion')) AS product_version;
+GO
